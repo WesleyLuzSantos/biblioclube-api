@@ -74,6 +74,14 @@ def init_db():
                     texto      TEXT,
                     UNIQUE(livro_id, num)
                 );
+                CREATE TABLE IF NOT EXISTS leitura_progresso (
+                    livro_id     TEXT NOT NULL,
+                    sessao       TEXT NOT NULL,
+                    max_pct      INTEGER DEFAULT 0,
+                    criado_em    TIMESTAMP DEFAULT NOW(),
+                    atualizado_em TIMESTAMP DEFAULT NOW(),
+                    PRIMARY KEY (livro_id, sessao)
+                );
                 -- Adicionar colunas novas se já existir tabela antiga
                 ALTER TABLE livros ADD COLUMN IF NOT EXISTS destaque_ate DATE DEFAULT NULL;
                 ALTER TABLE livros ADD COLUMN IF NOT EXISTS pago BOOLEAN DEFAULT FALSE;
@@ -197,6 +205,35 @@ def registrar_leitura(livro_id):
                 cur.execute(
                     "UPDATE livros SET leituras = COALESCE(leituras,0) + 1 WHERE id = %s OR slug = %s",
                     (livro_id, livro_id))
+                conn.commit()
+        return jsonify({'ok': True})
+    except Exception as e:
+        return jsonify({'ok': False, 'erro': str(e)}), 500
+
+
+@app.route('/api/livros/<livro_id>/progresso', methods=['POST'])
+def registrar_progresso(livro_id):
+    """Guarda a maior porcentagem lida por sessao (anonima) de leitura."""
+    d = request.get_json(silent=True) or {}
+    sessao = str(d.get('sessao', ''))[:40]
+    try:
+        pct = max(0, min(100, int(d.get('pct', 0))))
+    except Exception:
+        pct = 0
+    if not sessao:
+        return jsonify({'ok': False}), 400
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT id FROM livros WHERE id = %s OR slug = %s", (livro_id, livro_id))
+                r = cur.fetchone()
+                if not r:
+                    return jsonify({'ok': False}), 404
+                cur.execute("""INSERT INTO leitura_progresso (livro_id, sessao, max_pct)
+                               VALUES (%s,%s,%s)
+                               ON CONFLICT (livro_id, sessao) DO UPDATE
+                               SET max_pct = GREATEST(leitura_progresso.max_pct, EXCLUDED.max_pct),
+                                   atualizado_em = NOW()""", (r['id'], sessao, pct))
                 conn.commit()
         return jsonify({'ok': True})
     except Exception as e:
@@ -397,6 +434,31 @@ def admin_upload_capa(livro_id):
                 cur.execute("UPDATE livros SET capa_url=%s WHERE id=%s", (url, livro_id))
                 conn.commit()
         return jsonify({'ok': True, 'url': url})
+    except Exception as e:
+        return jsonify({'ok': False, 'erro': str(e)}), 500
+
+
+@app.route('/api/admin/relatorio_leitura', methods=['GET'])
+def admin_relatorio_leitura():
+    if not verificar_admin(): return jsonify({'ok': False, 'erro': 'Não autorizado'}), 401
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    SELECT l.id, l.titulo, l.autor, COALESCE(l.leituras,0) AS aberturas,
+                           COUNT(p.sessao) AS sessoes,
+                           COUNT(*) FILTER (WHERE p.max_pct >= 25)  AS p25,
+                           COUNT(*) FILTER (WHERE p.max_pct >= 50)  AS p50,
+                           COUNT(*) FILTER (WHERE p.max_pct >= 75)  AS p75,
+                           COUNT(*) FILTER (WHERE p.max_pct >= 95)  AS p100,
+                           COALESCE(ROUND(AVG(p.max_pct)),0)        AS media_pct,
+                           COUNT(*) FILTER (WHERE p.criado_em >= NOW() - INTERVAL '7 days') AS sessoes_7d
+                    FROM livros l
+                    LEFT JOIN leitura_progresso p ON p.livro_id = l.id
+                    GROUP BY l.id, l.titulo, l.autor, l.leituras
+                    ORDER BY COALESCE(l.leituras,0) DESC, COUNT(p.sessao) DESC""")
+                rows = cur.fetchall()
+        return jsonify({'ok': True, 'livros': [dict(r) for r in rows]})
     except Exception as e:
         return jsonify({'ok': False, 'erro': str(e)}), 500
 

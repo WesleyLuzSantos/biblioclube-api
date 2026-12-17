@@ -169,6 +169,17 @@ body.claro .admin-header{background:var(--deep);border-bottom-color:var(--edge)}
       <div class="stat-card"><div class="stat-n" id="st-dest">0</div><div class="stat-l">Em destaque</div></div>
     </div>
 
+    <!-- Relatório de leitura -->
+    <div class="section-title"><span>Relatório de leitura (quem chega até o fim)</span>
+      <button class="btn-sm" onclick="carregarRelatorio()">↻ Atualizar</button></div>
+    <div style="overflow-x:auto;margin-bottom:2.5rem">
+      <table class="tabela" style="width:100%">
+        <thead><tr><th>Livro</th><th>Aberturas</th><th>Sessões (7d)</th><th>≥25%</th><th>≥50%</th><th>≥75%</th><th>Terminaram</th><th>Média lida</th></tr></thead>
+        <tbody id="rel-tbody"><tr><td colspan="8" style="color:var(--dim)">Carregando…</td></tr></tbody>
+      </table>
+      <div style="font-size:.7rem;color:var(--dim);margin-top:.5rem">Só conta leituras feitas depois desta atualização. "Terminaram" = chegaram a 95% ou mais do livro. Cada sessão é uma visita anônima ao leitor.</div>
+    </div>
+
     <!-- Lista -->
     <div class="section-title">
       <span>Acervo de livros</span>
@@ -369,6 +380,21 @@ function logout(){
 }
 
 // ── CARREGAR ──────────────────────────────────────────────
+async function carregarRelatorio(){
+  try{
+    const r = await fetch(API+'/api/admin/relatorio_leitura',{headers:{'X-Admin-Token': TOKEN}});
+    const d = await r.json();
+    const tb = document.getElementById('rel-tbody');
+    if(!d.ok){ tb.innerHTML='<tr><td colspan="8">Erro ao carregar</td></tr>'; return; }
+    tb.innerHTML = d.livros.map(l=>`<tr>
+      <td><b>${esc(l.titulo)}</b><div style="font-size:.7rem;color:var(--dim)">${esc(l.autor)}</div></td>
+      <td style="text-align:center">${l.aberturas}</td><td style="text-align:center">${l.sessoes_7d}</td>
+      <td style="text-align:center">${l.p25}</td><td style="text-align:center">${l.p50}</td>
+      <td style="text-align:center">${l.p75}</td><td style="text-align:center;font-weight:700">${l.p100}</td>
+      <td style="text-align:center">${l.media_pct}%</td></tr>`).join('');
+  }catch(e){ document.getElementById('rel-tbody').innerHTML='<tr><td colspan="8">Erro de conexão</td></tr>'; }
+}
+
 async function carregarLivros(){
   const r = await fetch(API+'/api/admin/livros',{
     headers:{'X-Admin-Token': TOKEN}
@@ -377,6 +403,7 @@ async function carregarLivros(){
   if(!d.ok){ logout(); return; }
   LIVROS = d.livros;
   renderLivros();
+  carregarRelatorio();
 }
 
 function renderLivros(){
